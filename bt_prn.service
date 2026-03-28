@@ -1,0 +1,15 @@
+[Unit]
+Description=Bluetooth, thermal printer daemon
+After=syslog.target network.target
+
+[Service]
+User=bluetoothprn
+Group=bluetoothprn
+WorkingDirectory=/home/bluetoothprn
+ExecStart=/home/bluetoothprn/print_server_minimal.py -p 9100 -o 5000 10.1.1.4 > /dev/null 2>&1
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=multi-user.target
+

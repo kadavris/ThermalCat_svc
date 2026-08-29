@@ -256,6 +256,42 @@ async def connect_and_send():
 
 
 ############################################################
+def trim_and_extend(image):
+    """Strip whitespace borders and add some lines at the bottom to feed page off the printer"""
+
+    # Ensure image is in RGB or RGBA to handle color comparisons
+    if image.mode not in ("RGB", "RGBA"):
+        image = image.convert("RGB")
+
+    # 1. Find the bounding box of non-white content
+    # We create a solid white background to compare against
+    bg = Image.new(image.mode, image.size, (255, 255, 255))
+    diff = ImageChops.difference(image, bg)
+    
+    # getbbox() returns (left, top, right, bottom) of the non-zero (non-white) area
+    bbox = diff.getbbox()
+
+    if not bbox:
+        # The image is entirely white; nothing to crop
+        return image
+
+    # 2. Extract only the vertical boundaries (top and bottom)
+    # We keep the original width (0 to image.width)
+    _, top, _, bottom = bbox
+    cropped = image.crop((0, top, image.width, bottom))
+
+    # 3. Add 100 white lines (pixels) to the bottom
+    new_width, cropped_height = cropped.size
+    final_height = cropped_height + 150
+    
+    # Create a new white canvas and paste the cropped image on top
+    final_image = Image.new(image.mode, (new_width, final_height), (255, 255, 255))
+    final_image.paste(cropped, (0, 0))
+
+    return final_image
+
+
+############################################################
 def prep_imgdata_for_print(image_data: bytes | None, feed_amount: int = 0, energy: int = 0x2EE0):
         global config
 
@@ -282,11 +318,11 @@ def prep_imgdata_for_print(image_data: bytes | None, feed_amount: int = 0, energ
                     # remove transparency and replace with white
                     new_image = PIL.Image.new("RGBA", image.size, "WHITE")
                     new_image.paste(image, (0, 0), image)
-                    image = new_image
+                    image = trim_and_extend(new_image)
                 except:
                     pass
             else:
-                image = image_data
+                image = trim_and_extend(image_data)
 
             if image.width > PrinterWidth:
                 # image is wider than printer resolution; scale it down proportionately
@@ -392,9 +428,13 @@ async def handle_postscript_client(client: socket.socket):
 
     # hack in bounding box if not found. Roughly A4: 595 / 72 / 2.54 = 20.99, 842 / 72 / 2.54 = 29.7
     # w/o this PIL Imager cannot determine "image" type. Also it adds empty paper paddings according to the page size
-    # todo: calculate value for banner prints
+    # todo: calculate value for banner prints:
+    #       featurebegin{<< /PageSize [595 842] >> setpagedevice}featurecleanup
     if b"%%BoundingBox" not in ps:
-        ps = ps.replace(b"\n", b"\n%%BoundingBox: 0 0 595 842\n",1)
+        if m := re.search(b"<< /PageSize \[(\d+ \d+)\] >>", ps):
+            ps = ps.replace(b"\n", b"\n%%BoundingBox: 0 0 " + bytes(m.group(1)) + b"\n",1)
+        else:
+            ps = ps.replace(b"\n", b"\n%%BoundingBox: 0 0 595 842\n",1)
 
     ps = re.sub(b"\x1b.*?\x0a", b"", ps)  # escape sequence - printer control
     ps = re.sub(b"@PJL.*?\x0a", b"", ps)  # HP's Printer Job Language garbage
